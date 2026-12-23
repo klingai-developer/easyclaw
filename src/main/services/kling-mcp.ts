@@ -35,10 +35,21 @@ export interface KlingMcpSetupResult {
   error?: string
 }
 
+export type KlingMcpLoginState = 'authorized' | 'pending' | 'failed' | 'unverifiable'
+
 export interface KlingMcpLoginResult {
   success: boolean
+  state?: KlingMcpLoginState
+  warning?: string
   output: string
   error?: string
+}
+
+export interface KlingMcpCommandResult {
+  exitCode: number
+  stdout: string
+  stderr: string
+  output: string
 }
 
 export const KLING_MCP_PRESETS: Record<KlingMcpRegion, KlingMcpPreset> = {
@@ -60,9 +71,68 @@ export const KLING_MCP_PRESETS: Record<KlingMcpRegion, KlingMcpPreset> = {
   }
 }
 
+export const LOGIN_TIMEOUT_MS = 300000
+const APPROVAL_POLL_INTERVAL_MS = 2000
+const TRUSTED_AUTH_ORIGINS = new Set([
+  'https://kling.ai',
+  'https://klingai.com',
+  'https://app.klingai.com',
+  'https://open.klingai.com'
+])
+const SENSITIVE_OAUTH_PARAMS = new Set([
+  'code',
+  'state',
+  'code_challenge',
+  'code_verifier',
+  'access_token',
+  'refresh_token',
+  'client_secret'
+])
+
+export const isValidKlingMcpRegion = (region: unknown): region is KlingMcpRegion =>
+  region === 'global' || region === 'cn'
+
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-9;?]*[ -/]*[@-~])/g
+
+export const stripAnsi = (value: string): string => value.replace(ANSI_ESCAPE_RE, '')
+
+export const safeOrigin = (urlLike?: string | null): string | null => {
+  if (!urlLike) return null
+  try {
+    return new URL(urlLike).origin
+  } catch {
+    return null
+  }
+}
+
+export const isTrustedAuthUrl = (rawUrl: string): boolean => {
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:' && TRUSTED_AUTH_ORIGINS.has(parsed.origin)
+  } catch {
+    return false
+  }
+}
+
+export const maskOAuthUrl = (rawUrl: string): string => {
+  try {
+    const parsed = new URL(rawUrl)
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (SENSITIVE_OAUTH_PARAMS.has(key.toLowerCase())) {
+        parsed.searchParams.set(key, '***')
+      }
+    }
+    return parsed.toString()
+  } catch {
+    return rawUrl
+  }
+}
+
 const sendLog = (win: BrowserWindow | null, message: string): void => {
   if (!win || win.isDestroyed()) return
-  const lines = message
+  const cleaned = stripAnsi(message)
+  const lines = cleaned
     .split(/\r?\n/)
     .map((line) => line.trimEnd())
     .filter(Boolean)
@@ -73,8 +143,9 @@ const sendLog = (win: BrowserWindow | null, message: string): void => {
 
 const quoteShellArg = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
 
-const extractAuthUrl = (line: string, expectUrlNext: boolean): string | null => {
-  const match = line.match(/https?:\/\/[^\s"'<>]+/)
+export const extractAuthUrl = (line: string, expectUrlNext: boolean): string | null => {
+  const cleanLine = stripAnsi(line)
+  const match = cleanLine.match(/https?:\/\/[^\s"'<>]+/)
   if (!match) return null
   const url = match[0]
   if (expectUrlNext || /\/authorize\b|oauth|client_id=|response_type=/i.test(url)) {
@@ -83,45 +154,78 @@ const extractAuthUrl = (line: string, expectUrlNext: boolean): string | null => 
   return null
 }
 
-const createAuthUrlDetector = (
+export const createAuthUrlDetector = (
   win: BrowserWindow | null,
-  enabled: boolean
-): ((chunk: string) => void) => {
+  enabled: boolean,
+  openUrl: (url: string) => Promise<void> = (u) => shell.openExternal(u)
+): ((line: string) => void) => {
   let expectUrlNext = false
   let opened = false
 
-  return (chunk: string): void => {
+  return (rawLine: string): void => {
     if (!enabled || opened) return
-    const lines = chunk.split(/\r?\n/)
-    for (const rawLine of lines) {
-      const line = rawLine.trim()
-      if (!line) continue
-      const url = extractAuthUrl(line, expectUrlNext)
-      if (url) {
-        opened = true
-        expectUrlNext = false
-        sendLog(win, `[Kling AI] Opening browser to authorize: ${url}`)
-        void shell.openExternal(url).catch((err) => {
-          const msg = err instanceof Error ? err.message : String(err)
-          sendLog(win, `[Kling AI] Could not open browser automatically: ${msg}`)
-        })
+    const cleanLine = stripAnsi(rawLine).trim()
+    if (!cleanLine) return
+    const url = extractAuthUrl(cleanLine, expectUrlNext)
+    if (url) {
+      expectUrlNext = false
+      if (!isTrustedAuthUrl(url)) {
+        sendLog(
+          win,
+          `[Kling AI] Refused untrusted authorization URL origin: ${safeOrigin(url) || 'invalid'}`
+        )
         return
       }
-      if (/open this url to authorize/i.test(line)) {
-        expectUrlNext = true
-      }
+      opened = true
+      sendLog(win, `[Kling AI] Opening browser to authorize: ${maskOAuthUrl(url)}`)
+      void openUrl(url).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err)
+        sendLog(win, `[Kling AI] Could not open browser automatically: ${msg}`)
+      })
+      return
+    }
+    if (/open this url to authorize/i.test(cleanLine)) {
+      expectUrlNext = true
     }
   }
 }
 
-const parseTrailingJson = <T>(output: string): T | null => {
-  const trimmed = output.trim()
-  const idx = trimmed.indexOf('{')
-  if (idx === -1) return null
-  try {
-    return JSON.parse(trimmed.slice(idx)) as T
-  } catch {
-    return null
+export const parseTrailingJson = <T>(rawOutput: string): T | null => {
+  const cleaned = stripAnsi(rawOutput).trim()
+  let idx = cleaned.indexOf('{')
+  while (idx !== -1) {
+    try {
+      return JSON.parse(cleaned.slice(idx)) as T
+    } catch {
+      idx = cleaned.indexOf('{', idx + 1)
+    }
+  }
+  return null
+}
+
+export interface LineStreamAccumulator {
+  push: (chunk: string, onLine: (line: string) => void) => void
+  flush: (onLine: (line: string) => void) => void
+}
+
+export const createLineAccumulator = (): LineStreamAccumulator => {
+  let buffer = ''
+  return {
+    push: (chunk: string, onLine: (line: string) => void): void => {
+      buffer += chunk.replace(/\0/g, '')
+      const parts = buffer.split(/\r?\n/)
+      buffer = parts.pop() ?? ''
+      for (const line of parts) {
+        if (line.length > 0) onLine(line)
+      }
+    },
+    flush: (onLine: (line: string) => void): void => {
+      if (buffer.length > 0) {
+        const line = buffer
+        buffer = ''
+        onLine(line)
+      }
+    }
   }
 }
 
@@ -130,33 +234,54 @@ const runNativeCmd = (
   bin: string,
   args: string[],
   timeoutMs = 120000,
-  onChunkText?: (text: string) => void
-): Promise<{ exitCode: number; output: string }> => {
+  onStdoutLine?: (line: string) => void
+): Promise<KlingMcpCommandResult> => {
   return new Promise((resolve) => {
     const child = spawn(bin, args, {
       env: getPathEnv(),
       stdio: ['ignore', 'pipe', 'pipe']
     })
 
-    let output = ''
+    const stdoutLines: string[] = []
+    const stderrLines: string[] = []
+    const stdoutAcc = createLineAccumulator()
+    const stderrAcc = createLineAccumulator()
     let settled = false
+
+    const buildResult = (exitCode: number, extraStderr?: string): KlingMcpCommandResult => {
+      if (extraStderr) stderrLines.push(extraStderr)
+      const stdout = stdoutLines.join('\n')
+      const stderr = stderrLines.join('\n')
+      const output = [stdout, stderr].filter(Boolean).join('\n')
+      return { exitCode, stdout, stderr, output }
+    }
+
+    const handleStdoutLine = (line: string): void => {
+      stdoutLines.push(line)
+      sendLog(win, line)
+      onStdoutLine?.(line)
+    }
+
+    const handleStderrLine = (line: string): void => {
+      stderrLines.push(line)
+      sendLog(win, line)
+    }
 
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
+      stdoutAcc.flush(handleStdoutLine)
+      stderrAcc.flush(handleStderrLine)
       child.kill('SIGTERM')
-      resolve({ exitCode: 124, output: `${output}\nCommand timed out` })
+      resolve(buildResult(124, 'Command timed out'))
     }, timeoutMs)
 
-    const onChunk = (chunk: Buffer): void => {
-      const text = chunk.toString('utf8')
-      output += text
-      sendLog(win, text)
-      onChunkText?.(text)
-    }
-
-    child.stdout?.on('data', onChunk)
-    child.stderr?.on('data', onChunk)
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutAcc.push(chunk.toString('utf8'), handleStdoutLine)
+    })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrAcc.push(chunk.toString('utf8'), handleStderrLine)
+    })
 
     child.on('error', (err) => {
       if (settled) return
@@ -164,14 +289,16 @@ const runNativeCmd = (
       clearTimeout(timer)
       const msg = err.message || String(err)
       sendLog(win, msg)
-      resolve({ exitCode: 1, output: msg })
+      resolve(buildResult(1, msg))
     })
 
     child.on('close', (code) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      resolve({ exitCode: code ?? 1, output })
+      stdoutAcc.flush(handleStdoutLine)
+      stderrAcc.flush(handleStderrLine)
+      resolve(buildResult(code ?? 1))
     })
   })
 }
@@ -181,41 +308,44 @@ const runOpenClaw = async (
   args: string[],
   timeoutMs = 120000,
   options?: { openAuthUrl?: boolean; silent?: boolean }
-): Promise<{ exitCode: number; output: string }> => {
+): Promise<KlingMcpCommandResult> => {
   const detectAuthUrl = createAuthUrlDetector(win, Boolean(options?.openAuthUrl))
 
   if (process.platform === 'win32') {
     const quotedArgs = args.map(quoteShellArg).join(' ')
-    const lines: string[] = []
+    const stdoutLines: string[] = []
+    const stderrLines: string[] = []
     try {
       await runInWslStreaming(
         `openclaw ${quotedArgs}`,
         (line) => {
-          lines.push(line)
-          if (!options?.silent) {
-            sendLog(win, line)
-          }
+          stdoutLines.push(line)
+          if (!options?.silent) sendLog(win, line)
           detectAuthUrl(line)
         },
-        timeoutMs
+        timeoutMs,
+        (errLine) => {
+          stderrLines.push(errLine)
+          if (!options?.silent) sendLog(win, errLine)
+        }
       )
-      return { exitCode: 0, output: lines.join('\n') }
+      const stdout = stdoutLines.join('\n')
+      const stderr = stderrLines.join('\n')
+      return { exitCode: 0, stdout, stderr, output: [stdout, stderr].filter(Boolean).join('\n') }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      const combined = lines.length > 0 ? lines.join('\n') : msg
-      if (!options?.silent && msg && !lines.includes(msg)) {
-        sendLog(win, msg)
-      }
-      return { exitCode: 1, output: combined }
+      if (msg && !stderrLines.includes(msg)) stderrLines.push(msg)
+      if (!options?.silent && msg) sendLog(win, msg)
+      const stdout = stdoutLines.join('\n')
+      const stderr = stderrLines.join('\n')
+      return { exitCode: 1, stdout, stderr, output: [stdout, stderr].filter(Boolean).join('\n') }
     }
   }
 
   const bin = findBin('openclaw')
   if (!bin) {
-    return {
-      exitCode: 1,
-      output: 'openclaw CLI not found in PATH'
-    }
+    const msg = 'openclaw CLI not found in PATH'
+    return { exitCode: 1, stdout: '', stderr: msg, output: msg }
   }
   return runNativeCmd(options?.silent ? null : win, bin, args, timeoutMs, detectAuthUrl)
 }
@@ -267,15 +397,15 @@ export const setupKlingMcp = async (
   win: BrowserWindow | null,
   region: KlingMcpRegion
 ): Promise<KlingMcpSetupResult> => {
-  const preset = KLING_MCP_PRESETS[region]
-  if (!preset) {
+  if (!isValidKlingMcpRegion(region)) {
     return {
       success: false,
-      region,
+      region: 'global',
       mcpUrl: '',
-      error: `Unsupported region: ${region}`
+      error: `Unsupported region: ${String(region)}`
     }
   }
+  const preset = KLING_MCP_PRESETS[region]
 
   sendLog(win, `[Kling AI] Installing OpenClaw plugin (${preset.pluginSpec})...`)
   const pluginRes = await runOpenClaw(win, ['plugins', 'install', preset.pluginSpec], 120000)
@@ -290,43 +420,76 @@ export const setupKlingMcp = async (
     }
   }
 
-  sendLog(win, `[Kling AI] Configuring Remote MCP (${preset.mcpUrl})...`)
-  const mcpAddRes = await runOpenClaw(
-    win,
-    [
-      'mcp',
-      'add',
-      preset.mcpName,
-      '--url',
-      preset.mcpUrl,
-      '--transport',
-      'streamable-http',
-      '--auth',
-      'oauth',
-      '--header',
-      'X-Kling-Integration=Plugin-OpenClaw',
-      '--connect-timeout',
-      '30',
-      '--timeout',
-      '60',
-      '--no-probe'
-    ],
-    60000
-  )
+  const existingConfig = await readOpenClawConfig()
+  const existingServers = (existingConfig?.mcp as Record<string, unknown> | undefined)?.servers as
+    | Record<string, unknown>
+    | undefined
+  const serverAlreadyExists = Boolean(existingServers?.[preset.mcpName])
 
-  if (mcpAddRes.exitCode !== 0) {
+  sendLog(win, `[Kling AI] Configuring Remote MCP (${preset.mcpUrl})...`)
+  const mcpConfigRes = serverAlreadyExists
+    ? await runOpenClaw(
+        win,
+        [
+          'mcp',
+          'set',
+          preset.mcpName,
+          JSON.stringify({
+            url: preset.mcpUrl,
+            transport: 'streamable-http',
+            auth: 'oauth',
+            enabled: true,
+            headers: { 'X-Kling-Integration': 'Plugin-OpenClaw' },
+            connectionTimeoutMs: 30000,
+            timeoutMs: 60000
+          })
+        ],
+        60000
+      )
+    : await runOpenClaw(
+        win,
+        [
+          'mcp',
+          'add',
+          preset.mcpName,
+          '--url',
+          preset.mcpUrl,
+          '--transport',
+          'streamable-http',
+          '--auth',
+          'oauth',
+          '--header',
+          'X-Kling-Integration=Plugin-OpenClaw',
+          '--connect-timeout',
+          '30',
+          '--timeout',
+          '60',
+          '--no-probe'
+        ],
+        60000
+      )
+
+  if (mcpConfigRes.exitCode !== 0) {
     return {
       success: false,
       region,
       mcpUrl: preset.mcpUrl,
-      error: mcpAddRes.output || 'Failed to configure Kling AI Remote MCP server'
+      error: mcpConfigRes.output || 'Failed to configure Kling AI Remote MCP server'
     }
   }
 
-  // Ensure server is enabled even if previously disabled in openclaw.json
-  await runOpenClaw(win, ['mcp', 'configure', preset.mcpName, '--enable'], 30000, { silent: true })
-
   const warnings: string[] = []
+  const enableRes = await runOpenClaw(
+    win,
+    ['mcp', 'configure', preset.mcpName, '--enable'],
+    30000,
+    { silent: true }
+  )
+  if (enableRes.exitCode !== 0) {
+    const msg = enableRes.output || 'Could not confirm server enabled state via mcp configure'
+    warnings.push(`MCP enable check failed: ${msg}`)
+    sendLog(win, `[Kling AI] Warning: ${msg}`)
+  }
 
   sendLog(win, '[Kling AI] Enabling OpenClaw MCP Apps interactive UI...')
   const appsRes = await runOpenClaw(
@@ -359,6 +522,10 @@ export const setupKlingMcp = async (
     }
   }
 
+  if (verified.mcpAppsEnabled !== true && !warnings.some((w) => w.includes('MCP Apps'))) {
+    warnings.push('OpenClaw MCP Apps interactive UI is not enabled (mcp.apps.enabled !== true)')
+  }
+
   if (warnings.length > 0) {
     sendLog(
       win,
@@ -384,21 +551,23 @@ export const setupKlingMcp = async (
   }
 }
 
-interface McpStatusJson {
-  servers?: Array<{
-    name?: string
-    configured?: boolean
-    enabled?: boolean
-    ok?: boolean
-    launch?: string
-    authStatus?: {
-      state?: string
-      requiresAuthorization?: boolean
-    }
-  }>
+export interface McpStatusServer {
+  name?: string
+  configured?: boolean
+  enabled?: boolean
+  ok?: boolean
+  launch?: string
+  authStatus?: {
+    state?: string
+    requiresAuthorization?: boolean
+  }
 }
 
-interface McpDoctorJson {
+export interface McpStatusJson {
+  servers?: McpStatusServer[]
+}
+
+export interface McpDoctorJson {
   ok?: boolean
   servers?: Array<{
     name?: string
@@ -410,16 +579,92 @@ interface McpDoctorJson {
   }>
 }
 
+export const isLaunchMatchingEndpoint = (
+  launch: string | undefined,
+  configuredUrl: string
+): boolean => {
+  const launchOrigin = safeOrigin(launch)
+  const targetOrigin = safeOrigin(configuredUrl)
+  if (!launchOrigin || !targetOrigin || launchOrigin !== targetOrigin) return false
+  // When launch includes a non-root path, require exact path match too.
+  try {
+    const parsedLaunch = new URL(launch as string)
+    const parsedTarget = new URL(configuredUrl)
+    if (parsedLaunch.pathname && parsedLaunch.pathname !== '/') {
+      return parsedLaunch.pathname.replace(/\/+$/, '') === parsedTarget.pathname.replace(/\/+$/, '')
+    }
+  } catch {
+    return false
+  }
+  return true
+}
+
+export const evaluateMcpServerStatus = (
+  statusServer: McpStatusServer | undefined,
+  configuredUrl: string
+): { state: KlingMcpLoginState; reason?: string } => {
+  if (!statusServer || !statusServer.enabled) {
+    return {
+      state: 'failed',
+      reason: `Kling AI MCP server is disabled or missing (enabled=${String(statusServer?.enabled)})`
+    }
+  }
+  if (!isLaunchMatchingEndpoint(statusServer.launch, configuredUrl)) {
+    return {
+      state: 'failed',
+      reason: `Kling AI MCP launch origin mismatch (launch=${statusServer.launch || 'unknown'}, expected=${configuredUrl})`
+    }
+  }
+  const authState = (statusServer.authStatus?.state || '').toLowerCase()
+  if (authState === 'authorized') {
+    if (statusServer.ok === false) {
+      return {
+        state: 'failed',
+        reason: 'Kling AI MCP server reported ok=false after authorization'
+      }
+    }
+    return { state: 'authorized' }
+  }
+  if (
+    authState === 'pending' ||
+    authState === 'requires_authorization' ||
+    authState === 'unauthorized' ||
+    statusServer.authStatus?.requiresAuthorization === true
+  ) {
+    return {
+      state: 'pending',
+      reason: `Waiting for browser OAuth approval (state=${statusServer.authStatus?.state || 'pending'})`
+    }
+  }
+  return {
+    state: 'failed',
+    reason: `OAuth authorization did not succeed (state=${statusServer.authStatus?.state || 'unknown'})`
+  }
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
 export const loginKlingMcp = async (
   win: BrowserWindow | null,
-  expectedRegion?: KlingMcpRegion
+  expectedRegion?: KlingMcpRegion,
+  options?: { authCode?: string; maxWaitMs?: number; pollIntervalMs?: number }
 ): Promise<KlingMcpLoginResult> => {
+  if (expectedRegion !== undefined && !isValidKlingMcpRegion(expectedRegion)) {
+    return {
+      success: false,
+      state: 'failed',
+      output: '',
+      error: `Unsupported region: ${String(expectedRegion)}`
+    }
+  }
+
   const current = await getKlingMcpStatus()
   const targetPreset = expectedRegion ? KLING_MCP_PRESETS[expectedRegion] : undefined
 
   if (!current.installed || !current.mcpUrl) {
     return {
       success: false,
+      state: 'failed',
       output: '',
       error: 'Kling AI Remote MCP is not configured or is disabled. Configure it first.'
     }
@@ -431,18 +676,25 @@ export const loginKlingMcp = async (
   ) {
     return {
       success: false,
+      state: 'failed',
       output: '',
       error: `Selected region (${expectedRegion}) does not match configured server (${current.mcpUrl}). Reconfigure MCP first.`
     }
   }
 
+  const loginArgs = ['mcp', 'login', 'kling-ai']
+  if (options?.authCode?.trim()) {
+    loginArgs.push('--code', options.authCode.trim())
+  }
+
   sendLog(win, `[Kling AI] Starting OAuth login for ${current.mcpUrl}...`)
-  const loginRes = await runOpenClaw(win, ['mcp', 'login', 'kling-ai'], 120000, {
+  const loginRes = await runOpenClaw(win, loginArgs, LOGIN_TIMEOUT_MS, {
     openAuthUrl: true
   })
   if (loginRes.exitCode !== 0) {
     return {
       success: false,
+      state: 'failed',
       output: loginRes.output,
       error: loginRes.output || 'OAuth login did not complete'
     }
@@ -452,36 +704,47 @@ export const loginKlingMcp = async (
     win,
     '[Kling AI] Checking stored OAuth status (`openclaw mcp status --json --verbose`)...'
   )
-  const statusRes = await runOpenClaw(win, ['mcp', 'status', '--json', '--verbose'], 30000, {
-    silent: true
-  })
-  const statusJson = parseTrailingJson<McpStatusJson>(statusRes.output)
-  const statusServer = statusJson?.servers?.find((s) => s.name === 'kling-ai')
+  const maxWaitMs = options?.maxWaitMs ?? 60000
+  const pollIntervalMs = options?.pollIntervalMs ?? APPROVAL_POLL_INTERVAL_MS
+  const deadline = Date.now() + maxWaitMs
+  let lastStatusOutput = ''
+  let lastEval: { state: KlingMcpLoginState; reason?: string } = { state: 'failed' }
 
-  if (statusRes.exitCode !== 0 || !statusServer) {
-    return {
-      success: false,
-      output: [loginRes.output, statusRes.output].filter(Boolean).join('\n'),
-      error: 'Could not verify Kling AI OAuth status from OpenClaw'
+  for (;;) {
+    const statusRes = await runOpenClaw(win, ['mcp', 'status', '--json', '--verbose'], 30000, {
+      silent: true
+    })
+    lastStatusOutput = statusRes.output
+    const statusJson = parseTrailingJson<McpStatusJson>(statusRes.stdout || statusRes.output)
+    const statusServer = statusJson?.servers?.find((s) => s.name === 'kling-ai')
+    if (statusRes.exitCode !== 0 || !statusServer) {
+      return {
+        success: false,
+        state: 'failed',
+        output: [loginRes.output, statusRes.output].filter(Boolean).join('\n'),
+        error: 'Could not verify Kling AI OAuth status from OpenClaw'
+      }
     }
+
+    lastEval = evaluateMcpServerStatus(statusServer, current.mcpUrl)
+    if (lastEval.state === 'authorized' || lastEval.state === 'failed') {
+      break
+    }
+    if (Date.now() >= deadline) {
+      break
+    }
+    await sleep(pollIntervalMs)
   }
 
-  if (!statusServer.enabled || !statusServer.ok || statusServer.launch !== current.mcpUrl) {
-    return {
-      success: false,
-      output: [loginRes.output, statusRes.output].filter(Boolean).join('\n'),
-      error: `Kling AI MCP server state mismatch (enabled=${String(statusServer.enabled)}, launch=${statusServer.launch || 'unknown'})`
-    }
-  }
-
-  if (statusServer.authStatus?.state !== 'authorized') {
+  if (lastEval.state !== 'authorized') {
     const manualHint = /--code\s+<code>/i.test(loginRes.output)
-      ? ' Browser callback did not complete automatically.'
+      ? ' Complete browser approval or retry with --code if callback was blocked.'
       : ''
     return {
       success: false,
-      output: [loginRes.output, statusRes.output].filter(Boolean).join('\n'),
-      error: `OAuth authorization is not complete (state=${statusServer.authStatus?.state || 'unknown'}).${manualHint}`
+      state: lastEval.state,
+      output: [loginRes.output, lastStatusOutput].filter(Boolean).join('\n'),
+      error: `${lastEval.reason || 'OAuth authorization is incomplete.'}${manualHint}`
     }
   }
 
@@ -495,18 +758,53 @@ export const loginKlingMcp = async (
     45000
   )
   const combinedOutput = [loginRes.output, doctorRes.output].filter(Boolean).join('\n')
-  const doctorJson = parseTrailingJson<McpDoctorJson>(doctorRes.output)
+  const doctorJson = parseTrailingJson<McpDoctorJson>(doctorRes.stdout || doctorRes.output)
   const doctorServer = doctorJson?.servers?.find((s) => s.name === 'kling-ai')
   const blockingIssues =
     doctorServer?.issues?.filter((i) => i.level === 'error' || i.level === 'warning') ?? []
+  const gatewayOwnedProbeError =
+    /gateway/i.test(doctorRes.output) && /--probe|probe/i.test(doctorRes.output)
 
-  if (doctorRes.exitCode !== 0 || !doctorServer || !doctorServer.ok || blockingIssues.length > 0) {
+  if (gatewayOwnedProbeError) {
+    const passiveDoctorRes = await runOpenClaw(
+      win,
+      ['mcp', 'doctor', 'kling-ai', '--json'],
+      30000,
+      {
+        silent: true
+      }
+    )
+    const passiveJson = parseTrailingJson<McpDoctorJson>(
+      passiveDoctorRes.stdout || passiveDoctorRes.output
+    )
+    const passiveServer = passiveJson?.servers?.find((s) => s.name === 'kling-ai')
+    if (passiveDoctorRes.exitCode === 0 && passiveJson?.ok && passiveServer?.ok) {
+      const warning =
+        'Live --probe skipped because OpenClaw Gateway owns OAuth tokens; configuration and authorized state verified.'
+      sendLog(win, `[Kling AI] ${warning}`)
+      return {
+        success: true,
+        state: 'unverifiable',
+        warning,
+        output: [combinedOutput, passiveDoctorRes.output].filter(Boolean).join('\n')
+      }
+    }
+  }
+
+  if (
+    doctorRes.exitCode !== 0 ||
+    doctorJson?.ok !== true ||
+    !doctorServer ||
+    !doctorServer.ok ||
+    blockingIssues.length > 0
+  ) {
     const issueSummary = blockingIssues
       .map((i) => i.message)
       .filter(Boolean)
       .join('; ')
     return {
       success: false,
+      state: 'failed',
       output: combinedOutput,
       error: issueSummary || doctorRes.output || 'MCP doctor connectivity check failed'
     }
@@ -515,6 +813,7 @@ export const loginKlingMcp = async (
   sendLog(win, `[Kling AI] OAuth authorized and live connectivity verified (${current.mcpUrl})!`)
   return {
     success: true,
+    state: 'authorized',
     output: combinedOutput
   }
 }

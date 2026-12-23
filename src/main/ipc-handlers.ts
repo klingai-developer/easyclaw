@@ -35,8 +35,10 @@ import { uninstallOpenClaw } from './services/uninstaller'
 import { exportBackup, importBackup } from './services/backup'
 import {
   getKlingMcpStatus,
+  isValidKlingMcpRegion,
   setupKlingMcp,
   loginKlingMcp,
+  KLING_MCP_PRESETS,
   type KlingMcpRegion
 } from './services/kling-mcp'
 import { loginOpenAICodex } from './services/oauth'
@@ -452,10 +454,26 @@ export const registerIpcHandlers = (getWin: () => BrowserWindow | null): void =>
   // Kling AI MCP
   ipcMain.handle('kling-mcp:status', async () => getKlingMcpStatus())
   ipcMain.handle('kling-mcp:setup', async (e, region: KlingMcpRegion) => {
+    if (!isValidKlingMcpRegion(region)) {
+      return {
+        success: false,
+        region: 'global' as KlingMcpRegion,
+        mcpUrl: KLING_MCP_PRESETS.global.mcpUrl,
+        error: `Unsupported region: ${String(region)}`
+      }
+    }
     const win = BrowserWindow.fromWebContents(e.sender)
     return setupKlingMcp(win, region)
   })
   ipcMain.handle('kling-mcp:login', async (e, region?: KlingMcpRegion) => {
+    if (region !== undefined && !isValidKlingMcpRegion(region)) {
+      return {
+        success: false,
+        state: 'failed' as const,
+        output: '',
+        error: `Unsupported region: ${String(region)}`
+      }
+    }
     const win = BrowserWindow.fromWebContents(e.sender)
     return loginKlingMcp(win, region)
   })

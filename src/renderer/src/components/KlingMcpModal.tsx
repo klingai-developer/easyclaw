@@ -103,11 +103,13 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
   const handleLogin = async (): Promise<void> => {
     clearLogs()
     setErrorMsg(null)
-    setWarningMsg(null)
     setPhase('loggingIn')
     try {
       const res = await window.electronAPI.klingMcp.login(region)
       if (res.success) {
+        if (res.warning) {
+          setWarningMsg((prev) => (prev ? `${prev} ${res.warning}` : res.warning!))
+        }
         setPhase('ready')
       } else {
         setErrorMsg(res.error || t('klingMcp.loginFailed'))
@@ -237,6 +239,12 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
 
         {phase === 'ready' && configuredMatchesSelection && (
           <p className="text-xs text-success font-medium">{t('klingMcp.readyHint')}</p>
+        )}
+
+        {warningMsg && phase !== 'partial' && (
+          <p className="text-xs text-warning break-words">
+            {t('klingMcp.partialHint', { warning: warningMsg })}
+          </p>
         )}
 
         {phase === 'error' && errorMsg && (

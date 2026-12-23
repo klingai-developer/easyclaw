@@ -148,6 +148,8 @@ interface ElectronAPI {
     }>
     login: (region?: 'global' | 'cn') => Promise<{
       success: boolean
+      state?: 'authorized' | 'pending' | 'failed' | 'unverifiable'
+      warning?: string
       output: string
       error?: string
     }>

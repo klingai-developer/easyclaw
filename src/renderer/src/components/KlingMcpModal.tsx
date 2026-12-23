@@ -91,6 +91,7 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
   }
 
   const handleLogin = async (): Promise<void> => {
+    clearLogs()
     setErrorMsg(null)
     setPhase('loggingIn')
     try {
@@ -122,7 +123,7 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
               <p className="text-[11px] text-text-muted">{t('klingMcp.subtitle')}</p>
             </div>
           </div>
-          {status?.installed && (
+          {status?.installed && status.region && (
             <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-success/15 text-success border border-success/25">
               {status.region === 'cn' ? t('klingMcp.regionCn') : t('klingMcp.regionGlobal')}
             </span>
@@ -248,10 +249,10 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
               {status?.installed ? t('klingMcp.reconfigure') : t('klingMcp.configure')}
             </Button>
             <Button
-              variant={status?.installed ? 'primary' : 'secondary'}
+              variant={status?.installed && status?.mcpUrl ? 'primary' : 'secondary'}
               size="sm"
               loading={phase === 'loggingIn'}
-              disabled={busy || !status?.installed}
+              disabled={busy || !status?.installed || !status?.mcpUrl}
               onClick={handleLogin}
             >
               {t('klingMcp.oauthLogin')}

@@ -155,7 +155,7 @@ const readOpenClawConfig = async (): Promise<Record<string, unknown> | null> => 
   try {
     const raw =
       process.platform === 'win32'
-        ? await readWslFile('.openclaw/openclaw.json')
+        ? await readWslFile('/root/.openclaw/openclaw.json')
         : readFileSync(join(homedir(), '.openclaw', 'openclaw.json'), 'utf8')
     if (!raw) return null
     return JSON.parse(raw) as Record<string, unknown>
@@ -193,7 +193,7 @@ export const getKlingMcpStatus = async (): Promise<KlingMcpStatus> => {
     region = 'global'
   }
 
-  const installed = Boolean(serverUrl || hasCnPlugin || hasGlobalPlugin)
+  const installed = Boolean(serverUrl)
   return {
     installed,
     region,
@@ -219,10 +219,14 @@ export const setupKlingMcp = async (
   sendLog(win, `[Kling AI] Installing OpenClaw plugin (${preset.pluginSpec})...`)
   const pluginRes = await runOpenClaw(win, ['plugins', 'install', preset.pluginSpec], 120000)
   if (pluginRes.exitCode !== 0) {
-    sendLog(
-      win,
-      `[Kling AI] Plugin install exited with code ${pluginRes.exitCode}; continuing with Remote MCP setup...`
-    )
+    return {
+      success: false,
+      region,
+      mcpUrl: preset.mcpUrl,
+      error:
+        pluginRes.output ||
+        `Failed to install Kling AI OpenClaw plugin (${preset.pluginSpec}, exit code ${pluginRes.exitCode})`
+    }
   }
 
   sendLog(win, `[Kling AI] Configuring Remote MCP (${preset.mcpUrl})...`)

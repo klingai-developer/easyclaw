@@ -112,6 +112,8 @@
     "reconfigure": "重新配置 MCP",
     "oauthLogin": "OAuth 登录并校验",
     "configuredHint": "已完成可灵 MCP 配置，请点击「OAuth 登录并校验」完成账号授权。",
+    "partialHint": "可灵 MCP 已写入配置，但存在部分警告：{{warning}}",
+    "regionMismatchHint": "当前所选服务区域与已配置区域不一致，请先点击「重新配置 MCP」，再进行 OAuth 登录。",
     "readyHint": "可灵 AI Remote MCP 已连接并通过校验。",
     "setupFailed": "配置可灵 AI Remote MCP 失败。",
     "loginFailed": "OAuth 授权或连通性校验未完成。",

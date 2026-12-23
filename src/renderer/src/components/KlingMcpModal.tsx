@@ -44,9 +44,10 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
   const [region, setRegion] = useState<KlingMcpRegion>('global')
   const [status, setStatus] = useState<KlingMcpStatus | null>(null)
   const [phase, setPhase] = useState<
-    'idle' | 'configuring' | 'configured' | 'loggingIn' | 'ready' | 'error'
+    'idle' | 'configuring' | 'configured' | 'partial' | 'loggingIn' | 'ready' | 'error'
   >('idle')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [warningMsg, setWarningMsg] = useState<string | null>(null)
 
   useEffect(() => {
     window.electronAPI.klingMcp
@@ -65,10 +66,14 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
 
   const preset = PRESETS[region]
   const busy = phase === 'configuring' || phase === 'loggingIn'
+  const configuredMatchesSelection = Boolean(
+    status?.installed && status.region === region && status.mcpUrl === preset.mcpUrl
+  )
 
   const handleSetup = async (): Promise<void> => {
     clearLogs()
     setErrorMsg(null)
+    setWarningMsg(null)
     setPhase('configuring')
     try {
       const res = await window.electronAPI.klingMcp.setup(region)
@@ -77,9 +82,14 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
           installed: true,
           region: res.region,
           mcpUrl: res.mcpUrl,
-          mcpAppsEnabled: true
+          mcpAppsEnabled: res.mcpAppsEnabled
         })
-        setPhase('configured')
+        if (res.partialSuccess && res.warnings?.length) {
+          setWarningMsg(res.warnings.join(' '))
+          setPhase('partial')
+        } else {
+          setPhase('configured')
+        }
       } else {
         setErrorMsg(res.error || t('klingMcp.setupFailed'))
         setPhase('error')
@@ -93,9 +103,10 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
   const handleLogin = async (): Promise<void> => {
     clearLogs()
     setErrorMsg(null)
+    setWarningMsg(null)
     setPhase('loggingIn')
     try {
-      const res = await window.electronAPI.klingMcp.login()
+      const res = await window.electronAPI.klingMcp.login(region)
       if (res.success) {
         setPhase('ready')
       } else {
@@ -163,7 +174,14 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
                   key={key}
                   type="button"
                   disabled={busy}
-                  onClick={() => setRegion(key)}
+                  onClick={() => {
+                    setRegion(key)
+                    setErrorMsg(null)
+                    setWarningMsg(null)
+                    if (phase === 'ready' || phase === 'error' || phase === 'partial') {
+                      setPhase(status?.installed ? 'configured' : 'idle')
+                    }
+                  }}
                   className={`glass-card !rounded-xl p-3 text-left transition-all cursor-pointer disabled:opacity-50 ${
                     selected
                       ? 'border-primary/60 bg-primary/10'
@@ -203,11 +221,21 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
 
         {(busy || logs.length > 0) && <LogViewer lines={logs} />}
 
-        {phase === 'configured' && (
+        {status?.installed && !configuredMatchesSelection && (
+          <p className="text-xs text-warning font-medium">{t('klingMcp.regionMismatchHint')}</p>
+        )}
+
+        {phase === 'configured' && configuredMatchesSelection && (
           <p className="text-xs text-success font-medium">{t('klingMcp.configuredHint')}</p>
         )}
 
-        {phase === 'ready' && (
+        {phase === 'partial' && warningMsg && (
+          <p className="text-xs text-warning break-words">
+            {t('klingMcp.partialHint', { warning: warningMsg })}
+          </p>
+        )}
+
+        {phase === 'ready' && configuredMatchesSelection && (
           <p className="text-xs text-success font-medium">{t('klingMcp.readyHint')}</p>
         )}
 
@@ -240,7 +268,7 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
               {t('modal.close')}
             </Button>
             <Button
-              variant={status?.installed ? 'secondary' : 'primary'}
+              variant={configuredMatchesSelection ? 'secondary' : 'primary'}
               size="sm"
               loading={phase === 'configuring'}
               disabled={busy}
@@ -249,10 +277,10 @@ export default function KlingMcpModal({ onClose }: { onClose: () => void }): Rea
               {status?.installed ? t('klingMcp.reconfigure') : t('klingMcp.configure')}
             </Button>
             <Button
-              variant={status?.installed && status?.mcpUrl ? 'primary' : 'secondary'}
+              variant={configuredMatchesSelection ? 'primary' : 'secondary'}
               size="sm"
               loading={phase === 'loggingIn'}
-              disabled={busy || !status?.installed || !status?.mcpUrl}
+              disabled={busy || !configuredMatchesSelection}
               onClick={handleLogin}
             >
               {t('klingMcp.oauthLogin')}

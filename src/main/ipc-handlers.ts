@@ -455,8 +455,8 @@ export const registerIpcHandlers = (getWin: () => BrowserWindow | null): void =>
     const win = BrowserWindow.fromWebContents(e.sender)
     return setupKlingMcp(win, region)
   })
-  ipcMain.handle('kling-mcp:login', async (e) => {
+  ipcMain.handle('kling-mcp:login', async (e, region?: KlingMcpRegion) => {
     const win = BrowserWindow.fromWebContents(e.sender)
-    return loginKlingMcp(win)
+    return loginKlingMcp(win, region)
   })
 }

@@ -112,6 +112,8 @@
     "reconfigure": "Reconfigure MCP",
     "oauthLogin": "OAuth Login & Verify",
     "configuredHint": "Kling AI MCP configured. Click OAuth Login & Verify to authorize your account.",
+    "partialHint": "Kling AI MCP was added with warnings: {{warning}}",
+    "regionMismatchHint": "Selected region differs from the currently configured MCP server. Click Reconfigure MCP before logging in.",
     "readyHint": "Kling AI MCP is connected and verified for OpenClaw.",
     "setupFailed": "Failed to configure Kling AI Remote MCP.",
     "loginFailed": "OAuth login or verification did not complete.",

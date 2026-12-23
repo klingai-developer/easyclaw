@@ -112,6 +112,8 @@
     "reconfigure": "MCP を再設定",
     "oauthLogin": "OAuth ログイン＆確認",
     "configuredHint": "Kling AI MCP を設定しました。「OAuth ログイン＆確認」をクリックして認証してください。",
+    "partialHint": "Kling AI MCP を設定しましたが警告があります: {{warning}}",
+    "regionMismatchHint": "選択したリージョンが現在の設定と異なります。先に「MCP を再設定」をクリックしてください。",
     "readyHint": "Kling AI Remote MCP の接続と検証が完了しました。",
     "setupFailed": "Kling AI Remote MCP の設定に失敗しました。",
     "loginFailed": "OAuth ログインまたは検証が完了しませんでした。",

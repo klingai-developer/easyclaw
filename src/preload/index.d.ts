@@ -139,11 +139,18 @@ interface ElectronAPI {
     }>
     setup: (region: 'global' | 'cn') => Promise<{
       success: boolean
+      partialSuccess?: boolean
+      warnings?: string[]
       region: 'global' | 'cn'
       mcpUrl: string
+      mcpAppsEnabled?: boolean
       error?: string
     }>
-    login: () => Promise<{ success: boolean; output: string; error?: string }>
+    login: (region?: 'global' | 'cn') => Promise<{
+      success: boolean
+      output: string
+      error?: string
+    }>
   }
 }
 

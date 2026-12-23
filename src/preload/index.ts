@@ -232,10 +232,19 @@ const electronAPI = {
     }> => ipcRenderer.invoke('kling-mcp:status'),
     setup: (
       region: 'global' | 'cn'
-    ): Promise<{ success: boolean; region: 'global' | 'cn'; mcpUrl: string; error?: string }> =>
-      ipcRenderer.invoke('kling-mcp:setup', region),
-    login: (): Promise<{ success: boolean; output: string; error?: string }> =>
-      ipcRenderer.invoke('kling-mcp:login')
+    ): Promise<{
+      success: boolean
+      partialSuccess?: boolean
+      warnings?: string[]
+      region: 'global' | 'cn'
+      mcpUrl: string
+      mcpAppsEnabled?: boolean
+      error?: string
+    }> => ipcRenderer.invoke('kling-mcp:setup', region),
+    login: (
+      region?: 'global' | 'cn'
+    ): Promise<{ success: boolean; output: string; error?: string }> =>
+      ipcRenderer.invoke('kling-mcp:login', region)
   }
 }
 

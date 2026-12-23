@@ -99,5 +99,23 @@
   },
   "logViewer": {
     "waiting": "等待中..."
+  },
+  "klingMcp": {
+    "cardTitle": "可灵 Kling MCP",
+    "title": "可灵 Kling AI 远程 MCP",
+    "subtitle": "为 OpenClaw 一键配置可灵视频、图像与音频生成能力",
+    "highlights": "支持 Kling 4.5 Preview（kling-video-v4_5_preview）、draft_to_final_video 首尾帧草稿精修、Image 4.0 与 Audio 1.0。",
+    "selectRegion": "选择服务区域",
+    "regionGlobal": "国际站 (Global)",
+    "regionCn": "国内站 (China Mainland)",
+    "configure": "配置可灵 MCP",
+    "reconfigure": "重新配置 MCP",
+    "oauthLogin": "OAuth 登录并校验",
+    "configuredHint": "已完成可灵 MCP 配置，请点击「OAuth 登录并校验」完成账号授权。",
+    "readyHint": "可灵 AI Remote MCP 已连接并通过校验。",
+    "setupFailed": "配置可灵 AI Remote MCP 失败。",
+    "loginFailed": "OAuth 授权或连通性校验未完成。",
+    "guideLink": "接入指南",
+    "consoleLink": "开发者控制台"
   }
 }

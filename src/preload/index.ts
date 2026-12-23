@@ -222,6 +222,20 @@ const electronAPI = {
     getLocale: (): Promise<string> => ipcRenderer.invoke('i18n:get-locale'),
     setLanguage: (lng: string): Promise<{ success: boolean }> =>
       ipcRenderer.invoke('i18n:set-language', lng)
+  },
+  klingMcp: {
+    status: (): Promise<{
+      installed: boolean
+      region?: 'global' | 'cn'
+      mcpUrl?: string
+      mcpAppsEnabled?: boolean
+    }> => ipcRenderer.invoke('kling-mcp:status'),
+    setup: (
+      region: 'global' | 'cn'
+    ): Promise<{ success: boolean; region: 'global' | 'cn'; mcpUrl: string; error?: string }> =>
+      ipcRenderer.invoke('kling-mcp:setup', region),
+    login: (): Promise<{ success: boolean; output: string; error?: string }> =>
+      ipcRenderer.invoke('kling-mcp:login')
   }
 }
 

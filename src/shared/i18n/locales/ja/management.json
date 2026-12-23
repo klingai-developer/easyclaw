@@ -99,5 +99,23 @@
   },
   "logViewer": {
     "waiting": "待機中..."
+  },
+  "klingMcp": {
+    "cardTitle": "Kling AI MCP",
+    "title": "Kling AI Remote MCP",
+    "subtitle": "OpenClaw に Kling AI の動画・画像・音声生成機能を接続します",
+    "highlights": "Kling 4.5 Preview（kling-video-v4_5_preview）、draft_to_final_video、Image 4.0、Audio 1.0 に対応。",
+    "selectRegion": "Kling AI リージョンを選択",
+    "regionGlobal": "Global",
+    "regionCn": "中国本土 (China Mainland)",
+    "configure": "Kling AI MCP を設定",
+    "reconfigure": "MCP を再設定",
+    "oauthLogin": "OAuth ログイン＆確認",
+    "configuredHint": "Kling AI MCP を設定しました。「OAuth ログイン＆確認」をクリックして認証してください。",
+    "readyHint": "Kling AI Remote MCP の接続と検証が完了しました。",
+    "setupFailed": "Kling AI Remote MCP の設定に失敗しました。",
+    "loginFailed": "OAuth ログインまたは検証が完了しませんでした。",
+    "guideLink": "セットアップガイド",
+    "consoleLink": "開発者コンソール"
   }
 }

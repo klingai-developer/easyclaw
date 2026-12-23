@@ -130,6 +130,21 @@ interface ElectronAPI {
     getLocale: () => Promise<string>
     setLanguage: (lng: string) => Promise<{ success: boolean; error?: string }>
   }
+  klingMcp: {
+    status: () => Promise<{
+      installed: boolean
+      region?: 'global' | 'cn'
+      mcpUrl?: string
+      mcpAppsEnabled?: boolean
+    }>
+    setup: (region: 'global' | 'cn') => Promise<{
+      success: boolean
+      region: 'global' | 'cn'
+      mcpUrl: string
+      error?: string
+    }>
+    login: () => Promise<{ success: boolean; output: string; error?: string }>
+  }
 }
 
 declare global {

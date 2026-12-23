@@ -33,6 +33,12 @@ import { checkWslState } from './services/wsl-utils'
 import { checkForUpdates, downloadUpdate, installUpdate } from './services/updater'
 import { uninstallOpenClaw } from './services/uninstaller'
 import { exportBackup, importBackup } from './services/backup'
+import {
+  getKlingMcpStatus,
+  setupKlingMcp,
+  loginKlingMcp,
+  type KlingMcpRegion
+} from './services/kling-mcp'
 import { loginOpenAICodex } from './services/oauth'
 import { triggerOpenclawUpdateNow, isOpenclawUpdating } from './services/openclaw-updater'
 
@@ -441,5 +447,16 @@ export const registerIpcHandlers = (getWin: () => BrowserWindow | null): void =>
     await initI18nMain(lng)
     rebuildTrayMenu()
     return { success: true }
+  })
+
+  // Kling AI MCP
+  ipcMain.handle('kling-mcp:status', async () => getKlingMcpStatus())
+  ipcMain.handle('kling-mcp:setup', async (e, region: KlingMcpRegion) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    return setupKlingMcp(win, region)
+  })
+  ipcMain.handle('kling-mcp:login', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    return loginKlingMcp(win)
   })
 }
